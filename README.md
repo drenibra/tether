@@ -86,3 +86,7 @@ Tether leans on parts of macOS and the Claude app that are not public interfaces
 - `Sources/TetherCore`: the task model, event handling (`Reducer.swift`), and the hook installer. No UI.
 - `Sources/Tether`: the overlay window, views, menu bar, session opening, and the desktop pin.
 - `Tests/TetherCoreTests`: run with `swift test`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
