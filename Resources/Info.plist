@@ -7,7 +7,7 @@
     <key>CFBundleDisplayName</key>
     <string>Tether</string>
     <key>CFBundleIdentifier</key>
-    <string>app.tether.overlay</string>
+    <string>io.github.drenibra.tether</string>
     <key>CFBundleExecutable</key>
     <string>Tether</string>
     <key>CFBundlePackageType</key>
@@ -18,6 +18,8 @@
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Tether asks the Claude app to show the session you clicked.</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>

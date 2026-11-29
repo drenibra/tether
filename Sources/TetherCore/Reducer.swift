@@ -22,7 +22,6 @@ extension Board {
             // A new prompt re-opens a task that was ticked off: there is work in flight again.
             tasks[i].completedAt = nil
             noteContext(i, e)
-            if let p = e.prompt, !p.isEmpty { tasks[i].lastPrompt = String(p.prefix(400)) }
             if !tasks[i].titleEdited, let title = e.sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
                 tasks[i].title = Board.clip(title, 80)
             }
@@ -164,10 +163,12 @@ extension Board {
                 if let a = tasks[i].steps.firstIndex(where: { $0.state == .active }) { tasks[i].steps[a].state = .done }
                 if let p = tasks[i].steps.firstIndex(where: { $0.state == .pending }) { tasks[i].steps[p].state = .active }
             }
-            for n in (input["done"] as? [Any] ?? []).compactMap(Board.int) where tasks[i].steps.indices.contains(n - 1) {
+            // Step numbers are 1-based and come from the model, so anything out of range is ignored.
+            let steps = tasks[i].steps.count
+            for n in (input["done"] as? [Any] ?? []).compactMap(Board.int) where n >= 1 && n <= steps {
                 tasks[i].steps[n - 1].state = .done
             }
-            if let n = Board.int(input["start"]), tasks[i].steps.indices.contains(n - 1) {
+            if let n = Board.int(input["start"]), n >= 1, n <= steps {
                 tasks[i].steps[n - 1].state = .active
             }
             return
@@ -211,7 +212,8 @@ extension Board {
 
     private static func int(_ value: Any?) -> Int? {
         if let n = value as? Int { return n }
-        if let d = value as? Double { return Int(d) }
+        // `Int(exactly:)` rather than `Int(_:)`: a huge or fractional number must not crash.
+        if let d = value as? Double { return Int(exactly: d) }
         if let s = value as? String { return Int(s) }
         return nil
     }

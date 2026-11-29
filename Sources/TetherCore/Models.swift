@@ -87,7 +87,6 @@ public struct TaskItem: Identifiable, Codable, Equatable, Sendable {
     public var status: TaskStatus = .idle
     /// One line of context for the status ("Wants to run: npm test").
     public var detail: String?
-    public var lastPrompt: String?
     public var steps: [Step] = []
     /// The tool Claude is waiting on permission for, while `status == .needsInput`.
     public var waitingTool: String?
@@ -132,6 +131,13 @@ public struct TaskItem: Identifiable, Codable, Equatable, Sendable {
     public var activeStep: String? {
         steps.first { $0.state == .active }?.title
     }
+}
+
+public enum TetherID {
+    /// The app's bundle identifier, also the prefix for the names below.
+    public static let bundle = "io.github.drenibra.tether"
+    /// Posted by `Tether --open <session>` to ask the running overlay to open a session.
+    public static let openRequest = bundle + ".open"
 }
 
 public struct Board: Codable, Equatable, Sendable {

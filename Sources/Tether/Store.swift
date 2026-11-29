@@ -157,6 +157,7 @@ final class BoardStore: ObservableObject {
             Self.forget(session, in: &board)
             board.tasks[i].sessionID = nil
             board.tasks[i].origin = nil
+            board.tasks[i].cwd = nil
             board.tasks[i].transcriptPath = nil
             board.tasks[i].status = .idle
             board.tasks[i].detail = nil

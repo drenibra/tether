@@ -358,3 +358,144 @@ final class SessionOriginTests: XCTestCase {
         XCTAssertEqual(loaded.tasks[0].title, "Old")
     }
 }
+
+final class HardeningTests: XCTestCase {
+    private var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("tether-hardening-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func mode(_ url: URL) throws -> Int {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return (attributes[.posixPermissions] as? NSNumber)?.intValue ?? -1
+    }
+
+    private func fire(_ installer: HookInstaller, _ json: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", installer.command]
+        let stdin = Pipe()
+        process.standardInput = stdin
+        try process.run()
+        stdin.fileHandleForWriting.write(Data(json.utf8))
+        try stdin.fileHandleForWriting.close()
+        process.waitUntilExit()
+    }
+
+    func testOutOfRangeStepNumbersFromTheModelAreIgnored() {
+        var board = Board()
+        board.apply(HookEvent(name: "UserPromptSubmit", sessionID: "s", prompt: "x"))
+        let plan = "mcp__ccd_turn__update_plan"
+        board.apply(HookEvent(name: "PostToolUse", sessionID: "s", toolName: plan,
+                              toolInput: ["items": [["content": "A", "status": "pending"]]]))
+        for bad: Any in [1e30, -1e30, 0, -1, Int.min, Int.max, 2.5, "nope", Double.nan, Double.infinity] {
+            board.apply(HookEvent(name: "PostToolUse", sessionID: "s", toolName: plan, toolInput: ["start": bad, "done": [bad]]))
+        }
+        XCTAssertEqual(board.tasks[0].steps.map(\.state), [.pending])
+        board.apply(HookEvent(name: "PostToolUse", sessionID: "s", toolName: plan, toolInput: ["done": [1.0]]))
+        XCTAssertEqual(board.tasks[0].steps.map(\.state), [.done])
+    }
+
+    func testEverythingTetherWritesIsOwnerOnly() throws {
+        let paths = TetherPaths(home: dir.appendingPathComponent("home"))
+        // A folder left world-readable by an earlier version gets tightened.
+        try FileManager.default.createDirectory(at: paths.events, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o755])
+        let installer = HookInstaller(paths: paths, settingsURL: dir.appendingPathComponent("settings.json"))
+        try #"{"model":"opus"}"#.write(to: installer.settingsURL, atomically: true, encoding: .utf8)
+        try installer.install()
+        try fire(installer, #"{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"secret plan"}"#)
+        BoardFile.save(Board(), paths)
+
+        XCTAssertEqual(try mode(paths.home), 0o700)
+        XCTAssertEqual(try mode(paths.events), 0o700)
+        XCTAssertEqual(try mode(paths.backups), 0o700)
+        XCTAssertEqual(try mode(paths.board), 0o600)
+        let event = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: paths.events.path).first)
+        XCTAssertEqual(try mode(paths.events.appendingPathComponent(event)), 0o600)
+        let backup = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: paths.backups.path).first)
+        XCTAssertEqual(try mode(paths.backups.appendingPathComponent(backup)), 0o600)
+    }
+
+    func testSpoolFileWithAbsurdTimestampIsReadAsNow() throws {
+        let paths = TetherPaths(home: dir.appendingPathComponent("home"))
+        try paths.ensure()
+        try Data(#"{"session_id":"s","hook_event_name":"Stop"}"#.utf8)
+            .write(to: paths.events.appendingPathComponent("1e300-1.json"))
+        let events = EventSpool.drain(paths)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertLessThan(abs(events[0].date.timeIntervalSinceNow), 60)
+    }
+
+    func testSymlinkedSettingsStayASymlink() throws {
+        let real = dir.appendingPathComponent("dotfiles-settings.json")
+        try #"{"model":"opus"}"#.write(to: real, atomically: true, encoding: .utf8)
+        let link = dir.appendingPathComponent("settings.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let installer = HookInstaller(paths: TetherPaths(home: dir.appendingPathComponent("home")), settingsURL: link)
+        try installer.install()
+
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), real.path)
+        XCTAssertTrue(try String(contentsOf: real, encoding: .utf8).contains("hook.sh"))
+        XCTAssertTrue(installer.isInstalled())
+    }
+
+    func testUninstallRemovesOnlyTethersCommandFromASharedGroup() throws {
+        let settings = dir.appendingPathComponent("settings.json")
+        let installer = HookInstaller(paths: TetherPaths(home: dir.appendingPathComponent("home")), settingsURL: settings)
+        let shared: [String: Any] = ["hooks": ["Stop": [["matcher": "", "hooks": [
+            ["type": "command", "command": "say done"],
+            ["type": "command", "command": installer.command],
+        ]]]]]
+        try JSONSerialization.data(withJSONObject: shared).write(to: settings)
+        try installer.uninstall()
+
+        let now = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])
+        let stop = try XCTUnwrap((now["hooks"] as? [String: Any])?["Stop"] as? [[String: Any]])
+        XCTAssertEqual(stop.count, 1)
+        XCTAssertEqual((stop[0]["hooks"] as? [[String: Any]])?.compactMap { $0["command"] as? String }, ["say done"])
+    }
+
+    func testUnexpectedHooksShapeIsLeftUntouched() throws {
+        let settings = dir.appendingPathComponent("settings.json")
+        let original = #"{"hooks":{"Stop":"not a list"}}"#
+        try original.write(to: settings, atomically: true, encoding: .utf8)
+        let installer = HookInstaller(paths: TetherPaths(home: dir.appendingPathComponent("home")), settingsURL: settings)
+        XCTAssertThrowsError(try installer.install())
+        XCTAssertEqual(try String(contentsOf: settings, encoding: .utf8), original)
+    }
+
+    func testOldBackupsArePruned() throws {
+        let settings = dir.appendingPathComponent("settings.json")
+        try #"{"model":"opus"}"#.write(to: settings, atomically: true, encoding: .utf8)
+        let installer = HookInstaller(paths: TetherPaths(home: dir.appendingPathComponent("home")), settingsURL: settings)
+        for _ in 0..<(HookInstaller.backupsKept + 3) {
+            try installer.install()
+            try installer.uninstall()
+        }
+        let backups = try FileManager.default.contentsOfDirectory(atPath: installer.paths.backups.path)
+        XCTAssertEqual(backups.count, HookInstaller.backupsKept)
+    }
+
+    func testTranscriptProbeOnlyOpensRegularJSONLFiles() throws {
+        let marker = #"{"type":"user","message":{"content":"[Request interrupted by user]"}}"#
+        let good = dir.appendingPathComponent("t.jsonl")
+        try marker.write(to: good, atomically: true, encoding: .utf8)
+        XCTAssertTrue(TranscriptProbe.wasInterrupted(transcriptPath: good.path))
+
+        let wrongName = dir.appendingPathComponent("t.txt")
+        try marker.write(to: wrongName, atomically: true, encoding: .utf8)
+        XCTAssertFalse(TranscriptProbe.wasInterrupted(transcriptPath: wrongName.path))
+
+        // A named pipe would block a reader forever; it must be refused, not opened.
+        let pipe = dir.appendingPathComponent("pipe.jsonl")
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        XCTAssertFalse(TranscriptProbe.wasInterrupted(transcriptPath: pipe.path))
+    }
+}

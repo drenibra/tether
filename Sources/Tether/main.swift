@@ -1,6 +1,9 @@
 import AppKit
 import TetherCore
 
+// Everything Tether writes (tasks, settings backups) is readable by you alone.
+umask(0o077)
+
 let arguments = CommandLine.arguments
 
 // Developer modes. Each does one thing and exits; none of them shows the overlay.
@@ -26,7 +29,7 @@ if arguments.contains("--print-hooks") {
 if let i = arguments.firstIndex(of: "--open"), i + 1 < arguments.count {
     // Asks the running overlay to open a session, as if its task had been clicked.
     DistributedNotificationCenter.default().postNotificationName(
-        Notification.Name("app.tether.overlay.open"), object: arguments[i + 1], userInfo: nil, deliverImmediately: true)
+        Notification.Name(TetherID.openRequest), object: arguments[i + 1], userInfo: nil, deliverImmediately: true)
     exit(0)
 }
 

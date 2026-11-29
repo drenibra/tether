@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         store?.saveNow()
     }
 
-    static let openRequest = Notification.Name("app.tether.overlay.open")
+    static let openRequest = Notification.Name(TetherID.openRequest)
 
     @objc private func openRequested(_ note: Notification) {
         guard let sessionID = note.object as? String else { return }
