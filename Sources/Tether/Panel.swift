@@ -94,7 +94,7 @@ final class OverlayPanel: NSPanel {
     /// Puts the panel on screen. Use this instead of `orderFront`.
     func show() {
         orderFrontRegardless()
-        if OverlayPanel.pinsToScreen { ScreenPin.pin(self) }
+        if OverlayPanel.pinsToScreen, ScreenPin.pin(self) { ScreenPin.keepMenusAbove() }
     }
 
     /// Hands the keyboard back to the app the user was typing in.

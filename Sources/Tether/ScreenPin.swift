@@ -61,4 +61,68 @@ enum ScreenPin {
         let result = layer.addWindows(layer.connection, layer.space, [NSNumber(value: window.windowNumber)] as CFArray, 7)
         return result == 0
     }
+
+    // MARK: - Menus
+
+    // A menu opens in the ordinary desktop, and the overlay's layer is drawn above every
+    // desktop. Left alone, a menu opened from the overlay would appear underneath it. So while
+    // a menu is being tracked, its windows are moved into the layer as they appear.
+
+    private static var menusOpen = 0
+    private static var liftTimer: Timer?
+    private static var lifted: Set<Int> = []
+
+    /// Starts keeping this app's menus above the pinned overlay. Safe to call more than once.
+    static func keepMenusAbove() {
+        guard layer != nil, !watchingMenus else { return }
+        watchingMenus = true
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { menuOpened() }
+        }
+        center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { menuClosed() }
+        }
+    }
+
+    private static var watchingMenus = false
+
+    private static func menuOpened() {
+        menusOpen += 1
+        guard liftTimer == nil, OverlayPanel.pinsToScreen else { return }
+        liftMenuWindows()
+        // The menu's window shows up a moment after tracking begins, and submenus later still.
+        // `.common` keeps the timer firing while the menu runs its own event loop.
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+            MainActor.assumeIsolated { liftMenuWindows() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        liftTimer = timer
+    }
+
+    private static func menuClosed() {
+        menusOpen = max(menusOpen - 1, 0)
+        guard menusOpen == 0 else { return }
+        liftTimer?.invalidate()
+        liftTimer = nil
+        lifted.removeAll()
+    }
+
+    private static func liftMenuWindows() {
+        guard let layer else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let menuLevel = NSWindow.Level.popUpMenu.rawValue
+        let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        var fresh: [NSNumber] = []
+        for window in onScreen {
+            guard (window[kCGWindowOwnerPID as String] as? pid_t) == me,
+                  let level = window[kCGWindowLayer as String] as? Int, level >= menuLevel,
+                  let number = window[kCGWindowNumber as String] as? Int, !lifted.contains(number)
+            else { continue }
+            lifted.insert(number)
+            fresh.append(NSNumber(value: number))
+        }
+        guard !fresh.isEmpty else { return }
+        _ = layer.addWindows(layer.connection, layer.space, fresh as CFArray, 7)
+    }
 }
